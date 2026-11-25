@@ -346,7 +346,7 @@ func ( c *Client ) FetchCategoryList( ctx context.Context ) ( err error ) {
 	return
 }
 
-// FetchServerList fetches the server list from api.hide.me. It has to use system-wide CA store, has to relax PIN checks, use api.hide.me SAN and may use HTTP2
+// FetchServerList fetches the server list from api.hide.me. It has to use system-wide CA store, has to relax PIN checks, has to relax curves, use api.hide.me SAN and may use HTTP2
 func ( c *Client ) FetchServerList( ctx context.Context ) ( response []byte, headers http.Header, err error ) {
 	c.Config.Port = 443
 	c.Config.CA = ""
@@ -355,7 +355,7 @@ func ( c *Client ) FetchServerList( ctx context.Context ) ( response []byte, hea
 	if err = c.Init(); err != nil { log.Println( "SeLi: [ERR] REST Client setup failed:", err ); return }
 	c.authorizedPins = nil
 	c.client.Transport.(*http.Transport).TLSClientConfig.ServerName = "api.hide.me"
-	
+	c.client.Transport.(*http.Transport).TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
 	if err = c.Resolve( ctx ); err != nil { log.Println( "SeLi: [ERR] DNS failed:", err ); return }
 
 	c.client.Transport.(*http.Transport).Protocols.SetHTTP1( true )
