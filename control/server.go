@@ -22,8 +22,8 @@ import (
 type Config struct {
 	Address				string		`json:"address,omitempty"`			// Address ( IPv4, IPv6, path or an abstract socket ) the control server should listen on
 	Group				string		`json:"group,omitempty"`			// Group whose members may use the unix socket control interface, root and current user are always allowed
-	Certificate			string		`json:"certificate,omitempty"`		// Certificate file path
-	Key					string		`json:"key,omitempty"`				// Key file path
+	Certificate			string		`json:"certificate,omitempty"`		// Certificate file path ( TCP )
+	Key					string		`json:"key,omitempty"`				// Key file path ( TCP )
 	LineLogBufferSize	int			`json:"logBufferSize,omitempty"`	// Turns line log buffering on when larger than 0, affects only service mode
 }
 

@@ -351,7 +351,7 @@ func ( c *Client ) FetchServerList( ctx context.Context ) ( response []byte, hea
 	c.Config.Port = 443
 	c.Config.CA = ""
 	c.Config.Host = "api.hide.me"
-	
+
 	if err = c.Init(); err != nil { log.Println( "SeLi: [ERR] REST Client setup failed:", err ); return }
 	c.authorizedPins = nil
 	c.client.Transport.(*http.Transport).TLSClientConfig.ServerName = "api.hide.me"
