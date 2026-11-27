@@ -96,7 +96,7 @@ func main() {
 				case "categories": categories( conf ); return																				// Fetch the filtering categories JSON
 				case "connect":																												// Connect to the server
 					c = connection.New( conf.Config )
-					if err = c.Init(); err != nil { log.Println( "Main: [ERR] Connect init failed", err.Error() ); return }
+					if err = c.Init(); err != nil { log.Println( "Main: [ERR] Connect init failed:", err.Error() ); return }
 					c.NotifySystemd( true )
 					c.ScheduleConnect(0)
 			}

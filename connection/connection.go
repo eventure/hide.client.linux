@@ -56,7 +56,6 @@ func ( c *Connection ) StateNotifyFnAdd( stateNotifyFn *func( state *State ) ) {
 func ( c *Connection ) StateNotifyFnDel( stateNotifyFn *func( state *State ) ) { c.stateNotifyLock.Lock(); c.stateNotifyFns = slices.DeleteFunc( c.stateNotifyFns, func( fn *func( state *State ) ) bool { return fn == stateNotifyFn } ); c.stateNotifyLock.Unlock() }
 
 func ( c *Connection ) Init() ( err error ) {
-	defer func() { if err != nil { log.Println( "Init [ERR]: Failed with", err ); c.Shutdown(true) } else { log.Println( "Init: Done" ) } } ()	// When something fails, undo changes
 	c.Lock(); defer c.Unlock()
 	log.Println( "Init: Hide.me CLI " + c.Rest.Version + " connection initializing" )
 
@@ -75,7 +74,7 @@ func ( c *Connection ) Init() ( err error ) {
 	
 	c.restClient = rest.New( c.Config.Rest )
 	if err = c.restClient.Init(); err != nil { log.Println( "Init: [ERR] REST Client setup failed:", err ); return }							// Initialize the REST client
-	if !c.restClient.HaveAccessToken() { err = errors.New( "no Access-Token"); log.Println( "Init: [ERR] Failed: ", err ); return }				// Access-Token is required for the Connect/Disconnect methods
+	if !c.restClient.HaveAccessToken() { err = errors.New( "no Access-Token"); log.Println( "Init: [ERR] Failed:", err ); return }				// Access-Token is required for the Connect/Disconnect methods
 	c.restClient.SetDohResolver( c.dohResolver )
 	c.restClient.SetPlainResolver( c.plainResolver )
 
@@ -92,6 +91,7 @@ func ( c *Connection ) Init() ( err error ) {
 	err = c.link.RulesAdd()																														// Add the RPDB rules which direct traffic to configured routing tables
 	c.initStack = append( c.initStack, c.link.RulesDel )
 	if err != nil { log.Println( "Init: [ERR] RPDB rules failed:", err ); return }
+	log.Println( "Init: Done" )
 	return
 }
 
