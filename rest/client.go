@@ -347,24 +347,22 @@ func ( c *Client ) FetchCategoryList( ctx context.Context ) ( err error ) {
 }
 
 // FetchServerList fetches the server list from api.hide.me. It has to use system-wide CA store, has to relax PIN checks, has to relax curves, use api.hide.me SAN and may use HTTP2
-func ( c *Client ) FetchServerList( ctx context.Context ) ( response []byte, headers http.Header, err error ) {
-	c.Config.Port = 443
-	c.Config.CA = ""
-	c.Config.Host = "api.hide.me"
+func ( c *Client ) FetchServerList( ctx context.Context, routeFn func( bool, net.IP ) error ) ( response []byte, headers http.Header, err error ) {
+	c.Config.Port, c.Config.CA, c.Config.Host = 443, "", "api.hide.me"
 
-	if err = c.Init(); err != nil { log.Println( "SeLi: [ERR] REST Client setup failed:", err ); return }
+	if err = c.Init(); err != nil { log.Println( "List: [ERR] REST Client setup failed:", err ); return }
 	c.authorizedPins = nil
-	c.client.Transport.(*http.Transport).TLSClientConfig.ServerName = "api.hide.me"
+	c.client.Transport.(*http.Transport).TLSClientConfig.ServerName = c.Config.Host
 	c.client.Transport.(*http.Transport).TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
-	if err = c.Resolve( ctx ); err != nil { log.Println( "SeLi: [ERR] DNS failed:", err ); return }
-
+	if err = c.Resolve( ctx ); err != nil { log.Println( "List: [ERR] DNS failed:", err ); return }
+	if routeFn != nil { routeFn( true, c.remote.IP ); defer routeFn( false, c.remote.IP ) }															// Route when required ( code == routed and leak protection active )
 	c.client.Transport.(*http.Transport).Protocols.SetHTTP1( true )
 	c.client.Transport.(*http.Transport).Protocols.SetHTTP2( true )
 	return c.get( ctx, "https://" + c.remote.String() + "/v1/network/free/en" )
 }
 
 func ( c *Client ) PrintServerList( ctx context.Context, kind string ) ( err error ) {
-	response, _, err := c.FetchServerList(ctx)
+	response, _, err := c.FetchServerList( ctx, nil )
 	if err != nil { return }
 	
 	all := []locations.Location{}
@@ -398,10 +396,7 @@ func ( c *Client ) PrintServerList( ctx context.Context, kind string ) ( err err
 
 // ExternalIps fetches external Ips from ipcheck(-v6).hideservers.net
 func ( c *Client ) ExternalIps( ctx context.Context, routeFn func( bool, net.IP ) error, ipv4Func, ipv6Func func( ip net.IP ) ) ( err error ) {
-	c.Config.Port, c.Config.CA = 80, ""
 	var buf []byte
-	
-	if err = c.Init(); err != nil { log.Println( "ExIp: [ERR] REST Client setup failed:", err ); return }
 	c.authorizedPins = nil
 	c.client.Transport.(*http.Transport).Protocols.SetHTTP1( true )
 	c.client.Transport.(*http.Transport).Protocols.SetHTTP2( true )

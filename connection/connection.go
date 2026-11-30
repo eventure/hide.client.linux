@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -225,25 +226,25 @@ func ( c *Connection ) AccessTokenRefresh( notify bool ) {
 func ( c *Connection ) AccessTokenFetch( notify bool ) ( accessToken string, err error ) {
 	c.Lock(); defer c.Unlock()
 	
-	newRestConfig := *c.Config.Rest																												// Duplicate config since AccessTokenFetch changes Port, CA and Host fields
-	client := rest.New( &newRestConfig )																										// Create a REST client (must be a new one since AccessTokenFetch changes client's configuration)
-	dohResolver := doh.New( c.Config.DoH )																										// Create a DoH resolver
-	if c.state.Code == Connected { newRestConfig.UseDoH = false } else { dohResolver.Init(); client.SetDohResolver( dohResolver ) }				// Disable DoH when connected (tunnel secures DNS), initialize and attach the DoHResolver otherwise
+	newRestConfig := *c.Config.Rest																													// Duplicate config since client.AccessTokenFetch changes Port, CA and Host fields
+	client := rest.New( &newRestConfig )																											// Create a REST client (must be a new one since AccessTokenFetch changes client's configuration)
+	dohResolver := doh.New( c.Config.DoH )																											// Create a DoH resolver
+	if c.state.Code == Connected { newRestConfig.UseDoH = false } else { dohResolver.Init(); client.SetDohResolver( dohResolver ) }					// Disable DoH when connected (tunnel secures DNS), initialize and attach the DoHResolver otherwise
 	
-	plainResolver := plain.New( c.Config.Plain )																								// Create a Plain resolver (fallback when disconnected. main when connected)
-	if err = plainResolver.Init(); err != nil { log.Println( "AcFe: [ERR] Plain resolver failed:", err ); return }								// Initialize Plain resolver
-	client.SetPlainResolver( plainResolver )																									// Attach the Plain resolver
+	plainResolver := plain.New( c.Config.Plain )																									// Create a Plain resolver (fallback when disconnected or routed, main when connected)
+	if err = plainResolver.Init(); err != nil { log.Println( "AcFe: [ERR] Plain resolver failed:", err ); return }									// Initialize Plain resolver
+	client.SetPlainResolver( plainResolver )																										// Attach the Plain resolver
 	
-	if c.state.Code == Routed { dohResolver.SetRouteOps( c.link ); plainResolver.SetRouteOps( c.link ) }										// DoH or Plain resolution throw routes required when leak protection mode active in routed state
+	if c.state.Code == Routed { dohResolver.SetRouteOps( c.link ); plainResolver.SetRouteOps( c.link ) }											// DoH or Plain resolution throw routes required when leak protection mode active in routed state
 	
 	if err = client.Init(); err != nil { log.Println( "AcFe: REST client failed:", err ); return }
 	ctx, cancel := context.WithTimeout( context.Background(), c.Config.Rest.RestTimeout )
 	defer cancel()
-	if notify { c.StateNotify( &State{ Code: TokenUpdate, Timestamp: time.Now() } )	}															// TokenUpdate is a notification
+	if notify { c.StateNotify( &State{ Code: TokenUpdate, Timestamp: time.Now() } )	}																// TokenUpdate is a notification
 	if err = client.Resolve( ctx ); err != nil {  log.Println( "AcFe: [ERR] Access-Token fetch ( resolve ) failed:", err ); return }
 	if accessToken, err = client.GetAccessToken( ctx ); err != nil { log.Println( "AcFe: [ERR] Access-Token fetch failed:", err ); return }
 	c.Config.Rest.AccessToken = accessToken
-	if notify { c.StateNotify( &State{ Code: TokenUpdateDone, Timestamp: time.Now() } )	}														// TokenUpdateDone is a notification
+	if notify { c.StateNotify( &State{ Code: TokenUpdateDone, Timestamp: time.Now() } )	}															// TokenUpdateDone is a notification
 	log.Println( "AcFe: Access-Token updated" )
 	return
 }
@@ -251,17 +252,20 @@ func ( c *Connection ) AccessTokenFetch( notify bool ) ( accessToken string, err
 func ( c *Connection ) ExternalIPs() ( err error ) {
 	c.Lock(); defer c.Unlock()
 	
-	newRestConfig := *c.Config.Rest																													// Duplicate config since ExternalIps changes Port, CA and Host fields
+	newRestConfig := *c.Config.Rest																													// Duplicate config since client.ExternalIps changes Port, CA and Host fields
 	client := rest.New( &newRestConfig )																											// Create a REST client (must be a new one since externalIps changes client's configuration)
 	dohResolver := doh.New( c.Config.DoH )																											// Create a DoH resolver
 	if c.state.Code == Connected { newRestConfig.UseDoH = false } else { dohResolver.Init(); client.SetDohResolver( dohResolver ) }					// Disable DoH when connected (tunnel secures DNS), initialize and attach the DoHResolver otherwise
 
-	plainResolver := plain.New( c.Config.Plain )																									// Create a Plain resolver (fallback when disconnected. main when connected)
+	plainResolver := plain.New( c.Config.Plain )																									// Create a Plain resolver (fallback when disconnected or routed, main when connected)
 	if err = plainResolver.Init(); err != nil { log.Println( "ExIP: [ERR] Plain resolver failed:", err ); return }									// Initialize the Plain resolver
 	client.SetPlainResolver( plainResolver )																										// Attach the Plain resolver
 
 	code, mark, link := c.state.Code, 0, ( *wireguard.Link )( nil )																					// Snapshot code to make sure we remove throw routes even when state changes to something like clean or connected
 	if code == Routed { dohResolver.SetRouteOps( c.link ); plainResolver.SetRouteOps( c.link ); mark, link = c.link.Config.Mark, c.link }			// DoH or Plain resolution throw routes required when leak protection mode active in routed state
+
+	client.Config.Port, client.Config.CA = 80, ""
+	if err = client.Init(); err != nil { log.Println( "ExIp: [ERR] REST Client init failed:", err ); return }
 
 	c.state.ExternalIpv4, c.state.ExternalIpv6 = nil, nil																							// Clear previously discovered external IPs
 	go func() {
@@ -269,6 +273,7 @@ func ( c *Connection ) ExternalIPs() ( err error ) {
 		defer cancel()
 		_ = client.ExternalIps( ctx, func( route bool, ip net.IP ) error {
 			if code != Routed { return nil }																										// Throw routes required when leak protection mode active in routed state
+			if !c.link.Config.LeakProtection { return nil }
 			if mark != 0 { return nil }																												// When marks are used no throw routes are required
 			if route { return link.ThrowRouteAdd( "External IP", wireguard.Ip2Net( ip ) ) } else { return link.ThrowRouteDel( "External IP", wireguard.Ip2Net( ip ) ) }
 		}, func( ip net.IP ) {
@@ -281,13 +286,36 @@ func ( c *Connection ) ExternalIPs() ( err error ) {
 		log.Println( "ExIP: Sending notifications" )
 		
 		c.Lock()
-		state := *c.state																															// ExternalIps is a notification, not a state
-		c.state.SetCode( ExternalIps )
-		c.StateNotify( c.state )																													// Send the new state
-		*c.state = state
+		state := *c.state																															// ExternalIps code is a notification code, not a state code
+		state.SetCode( ExternalIps )
+		c.StateNotify( &state )																														// Send the new state
 		c.Unlock()
 	}()
 	return
+}
+
+func ( c *Connection ) FetchServerList() ( response []byte, headers http.Header, err error ) {
+	c.Lock(); defer c.Unlock()
+	newRestConfig := *c.Config.Rest																													// Duplicate config since client.FetchServerList changes Port, CA and Host fields
+	client := rest.New( &newRestConfig )																											// Create a REST client (must be a new one since FetchServerList changes client's configuration)
+	dohResolver := doh.New( c.Config.DoH )																											// Create a DoH resolver
+	if c.state.Code == Connected { newRestConfig.UseDoH = false } else { dohResolver.Init(); client.SetDohResolver( dohResolver ) }					// Disable DoH when connected (tunnel secures DNS), initialize and attach the DoHResolver otherwise
+	
+	plainResolver := plain.New( c.Config.Plain )																									// Create a Plain resolver (fallback resolver when disconnected or routed, main resolver when connected)
+	if err = plainResolver.Init(); err != nil { log.Println( "ExIP: [ERR] Plain resolver failed:", err ); return }									// Initialize the Plain resolver
+	client.SetPlainResolver( plainResolver )																										// Attach the Plain resolver
+	
+	code, mark, link := c.state.Code, 0, ( *wireguard.Link )( nil )																					// Snapshot code to make sure we remove throw routes even when state changes to something like clean or connected
+	if code == Routed { dohResolver.SetRouteOps( c.link ); plainResolver.SetRouteOps( c.link ); mark, link = c.link.Config.Mark, c.link }			// DoH or Plain resolution throw routes required when leak protection mode active in routed state
+
+	ctx, cancel := context.WithTimeout( context.Background(), time.Second * 5 )
+	defer cancel()
+	return client.FetchServerList( ctx, func( route bool, ip net.IP ) error {
+		if code != Routed { return nil }																											// Throw routes required when leak protection mode active in routed state
+		if !c.link.Config.LeakProtection { return nil }
+		if mark != 0 { return nil }																													// When marks are used no throw routes are required
+		if route { return link.ThrowRouteAdd( "Fetch server list", wireguard.Ip2Net( ip ) ) } else { return link.ThrowRouteDel( "Fetch server list", wireguard.Ip2Net( ip ) ) }
+	})
 }
 
 func ( c *Connection ) DPD() {

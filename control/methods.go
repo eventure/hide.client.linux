@@ -1,7 +1,6 @@
 package control
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -15,8 +14,6 @@ import (
 	"time"
 	
 	"github.com/eventure/hide.client.linux/connection"
-	"github.com/eventure/hide.client.linux/resolvers/doh"
-	"github.com/eventure/hide.client.linux/resolvers/plain"
 	"github.com/eventure/hide.client.linux/rest"
 )
 
@@ -307,38 +304,26 @@ func ( s *Server ) serverList(writer http.ResponseWriter, request *http.Request 
 		case <-time.NewTimer( time.Second ).C: http.Error( writer, http.StatusText( http.StatusConflict ), http.StatusConflict ); return
 	}
 	
-	if slb := s.serverListBytes.Load(); slb != nil { writer.Header().Add( "content-type", "application/json" ); writer.Write( *slb ); log.Println( "sLst: ServerList sent" ); return }
+	if slb := s.serverListBytes.Load(); slb != nil { writer.Header().Add( "content-type", "application/json" ); writer.Write( *slb ); log.Println( "sLst: Cached ServerList sent" ); return }
 	
-	s.connection.Lock(); defer s.connection.Unlock()
-	
-	client := rest.New( s.connection.Config.Rest )																										// Create a REST client ( must be a new one since FetchServerList changes client's configuration )
-	
-	dohResolver := doh.New( s.connection.Config.DoH )																									// Create a DoH resolver
-	dohResolver.Init()
-	client.SetDohResolver(dohResolver)
-	
-	plainResolver := plain.New( s.connection.Config.Plain )																								// Create a Plain resolver
-	if err := plainResolver.Init(); err != nil { log.Println( "sLst: [ERR] Plain resolver init failed", err ); http.Error( writer, err.Error(), http.StatusBadGateway ); return }
-	client.SetPlainResolver(plainResolver)
-	
-	ctx, cancel := context.WithTimeout( context.Background(), s.connection.Config.Rest.RestTimeout )
-	defer cancel()
-	
-	response, headers, err := client.FetchServerList( ctx )
+	response, headers, err := s.connection.FetchServerList()
 	if err != nil { log.Println( "sLst: [ERR] Server list fetch failed:", err ); http.Error( writer, err.Error(), http.StatusBadGateway ); return }
 	
 	if maxAgeMatches := cacheControlRegex.FindStringSubmatch( headers.Get( "cache-control" ) ); len( maxAgeMatches ) > 1 {
 		if maxAge, err := strconv.ParseInt( maxAgeMatches[1], 10, 64 ); err == nil {
 			s.serverListBytes.Store( &response )
 			ttl := time.Duration( maxAge ) * time.Second
-			time.AfterFunc( ttl, func() { s.serverListBytes.Store( nil ); log.Println( "sLst: Server list expired" ) } )
+			if s.serverListTimer == nil {
+				s.serverListTimer = time.AfterFunc( ttl, func() { s.serverListBytes.Store( nil ); log.Println( "sLst: Server list expired" ) } )
+			} else {
+				s.serverListTimer.Reset( ttl )
+			}
 			log.Println( "sLst: Caching server list for", ttl )
 		}
 	}
 
-	writer.Header().Add( "content-type", "application/json" )
-	writer.Write( response )
-	
+	if err = headers.Write( writer ); err != nil { log.Println( "sLst: [ERR] Header send failed:", err ); return }
+	if _, err = writer.Write( response ); err != nil { log.Println( "sLst: [ERR] Response send failed:", err ); return }
 	log.Println( "sLst: ServerList sent" )
 }
 
