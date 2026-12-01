@@ -348,9 +348,6 @@ func ( c *Client ) FetchCategoryList( ctx context.Context ) ( err error ) {
 
 // FetchServerList fetches the server list from api.hide.me. It has to use system-wide CA store, has to relax PIN checks, has to relax curves, use api.hide.me SAN and may use HTTP2
 func ( c *Client ) FetchServerList( ctx context.Context, routeFn func( bool, net.IP ) error ) ( response []byte, headers http.Header, err error ) {
-	c.Config.Port, c.Config.CA, c.Config.Host = 443, "", "api.hide.me"
-
-	if err = c.Init(); err != nil { log.Println( "List: [ERR] REST Client setup failed:", err ); return }
 	c.authorizedPins = nil
 	c.client.Transport.(*http.Transport).TLSClientConfig.ServerName = c.Config.Host
 	c.client.Transport.(*http.Transport).TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}

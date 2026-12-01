@@ -308,6 +308,9 @@ func ( c *Connection ) FetchServerList() ( response []byte, headers http.Header,
 	code, mark, link := c.state.Code, 0, ( *wireguard.Link )( nil )																					// Snapshot code to make sure we remove throw routes even when state changes to something like clean or connected
 	if code == Routed { dohResolver.SetRouteOps( c.link ); plainResolver.SetRouteOps( c.link ); mark, link = c.link.Config.Mark, c.link }			// DoH or Plain resolution throw routes required when leak protection mode active in routed state
 
+	client.Config.Port, client.Config.CA, client.Config.Host = 443, "", "api.hide.me"
+	if err = client.Init(); err != nil { log.Println( "List: [ERR] REST Client setup failed:", err ); return }
+
 	ctx, cancel := context.WithTimeout( context.Background(), time.Second * 5 )
 	defer cancel()
 	return client.FetchServerList( ctx, func( route bool, ip net.IP ) error {

@@ -304,7 +304,7 @@ func ( s *Server ) serverList(writer http.ResponseWriter, request *http.Request 
 		case <-time.NewTimer( time.Second ).C: http.Error( writer, http.StatusText( http.StatusConflict ), http.StatusConflict ); return
 	}
 	
-	if slb := s.serverListBytes.Load(); slb != nil { writer.Header().Add( "content-type", "application/json" ); writer.Write( *slb ); log.Println( "sLst: Cached ServerList sent" ); return }
+	if slb := s.serverListBytes.Load(); slb != nil { writer.Header().Add( "content-type", "application/json" ); writer.Write( *slb ); log.Println( "sLst: Cached server list sent" ); return }
 	
 	response, headers, err := s.connection.FetchServerList()
 	if err != nil { log.Println( "sLst: [ERR] Server list fetch failed:", err ); http.Error( writer, err.Error(), http.StatusBadGateway ); return }
@@ -313,6 +313,7 @@ func ( s *Server ) serverList(writer http.ResponseWriter, request *http.Request 
 		if maxAge, err := strconv.ParseInt( maxAgeMatches[1], 10, 64 ); err == nil {
 			s.serverListBytes.Store( &response )
 			ttl := time.Duration( maxAge ) * time.Second
+			if ttl == 0 { ttl = time.Hour * 24 }
 			if s.serverListTimer == nil {
 				s.serverListTimer = time.AfterFunc( ttl, func() { s.serverListBytes.Store( nil ); log.Println( "sLst: Server list expired" ) } )
 			} else {
@@ -324,7 +325,7 @@ func ( s *Server ) serverList(writer http.ResponseWriter, request *http.Request 
 
 	if err = headers.Write( writer ); err != nil { log.Println( "sLst: [ERR] Header send failed:", err ); return }
 	if _, err = writer.Write( response ); err != nil { log.Println( "sLst: [ERR] Response send failed:", err ); return }
-	log.Println( "sLst: ServerList sent" )
+	log.Println( "sLst: Server list sent" )
 }
 
 func ( s *Server ) externalIps(writer http.ResponseWriter, request *http.Request ) {
