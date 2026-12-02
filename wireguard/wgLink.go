@@ -2,10 +2,11 @@ package wireguard
 
 import (
 	"errors"
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"log"
 	"net"
 	"time"
+	
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // Configure the wireguard interface with the private key and the listen port
@@ -24,11 +25,9 @@ func ( l *Link ) wgLinkUp() ( err error ) {
 // Create a peer
 func ( l *Link ) wgAddPeer( publicKeyBytes []byte, presharedKeyBytes []byte, endpoint net.UDPAddr, persistentKeepaliveInterval time.Duration ) ( err error ) {
 	publicKey, err := wgtypes.NewKey( publicKeyBytes )																	// Parse the public key
-	if err != nil { log.Println( "Link: [ERR] Parsing the public key for", endpoint.String(), "failed:", err ); return }
-	var presharedKey wgtypes.Key
-	if len( presharedKeyBytes ) > 0 {																					// Parse the preshared key ( if any )
-		if presharedKey, err = wgtypes.NewKey( presharedKeyBytes ); err != nil { return }
-	}
+	if err != nil { log.Println( "Link: [ERR] Bad public key for", endpoint, ":", err ); return }
+	presharedKey, err := wgtypes.NewKey( presharedKeyBytes )
+	if err != nil { log.Println( "Link: [ERR] Bad preshared key for", endpoint, ":", err ); return }					// Parse the preshared key
 	
 	l.peer = wgtypes.PeerConfig {																						// Peer configuration
 		PublicKey:						publicKey,
