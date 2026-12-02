@@ -50,25 +50,28 @@ func (d *Resolver) Init() ( err error ) {
 }
 
 func ( d *Resolver ) Resolve( ctx context.Context, name string ) ( ips []net.IP, err error ) {
-	if len(d.Config.Servers) == 0 { err = errors.New( "empty DNS server list" ); return }
+	defer func() { if err != nil { log.Println( "DNS1: [ERR]", name, "lookup failed:", err ) } }()
 	
-	endpoint := d.Config.Servers[ rand.Intn( len(d.Config.Servers) ) ]							// Random DNS server
-	resolver := &net.Resolver{ PreferGo: true, Dial: func(ctx context.Context, network string, addr string) (net.Conn, error) { return d.dialer.DialContext( ctx, network, endpoint ) } }
-	
-	if d.routeOps != nil {																		// Add a throw route when required
-		host, _, _ := net.SplitHostPort(endpoint)
-		if ip := net.ParseIP(host); ip != nil {
-			mask := net.CIDRMask(128,128)
+	endpoint, ip , mask := "", net.IP(nil), net.IPMask(nil)
+	resolver := &net.Resolver{ PreferGo: true, Dial: func(ctx context.Context, network string, addr string) (net.Conn, error) {
+		if len( d.Config.Servers ) == 0 { endpoint = addr } else { endpoint = d.Config.Servers[ rand.Intn( len(d.Config.Servers) ) ] }			// System or a random DNS server from configuration
+		if d.routeOps != nil {																													// Add a throw route when required
+			host, _, err := net.SplitHostPort(endpoint)
+			if err != nil { return nil, err }
+			if ip = net.ParseIP(host); ip == nil { return nil, errors.New( "bad IP address: " + host ) }
+			mask = net.CIDRMask(128,128)
 			if ip4 := ip.To4(); ip4 != nil { ip, mask = ip4, net.CIDRMask(32,32) }
-			if err = d.routeOps.ThrowRouteAdd( "DNS server " + endpoint, &net.IPNet{ IP: ip, Mask: mask } ); err != nil { return nil, err }
-			defer d.routeOps.ThrowRouteDel( "DNS server " + endpoint, &net.IPNet{ IP: ip, Mask: mask } )
+			if err = d.routeOps.ThrowRouteAdd( "Resolve " + endpoint, &net.IPNet{ IP: ip, Mask: mask } ); err != nil { return nil, err }
 		}
-	}
+		return d.dialer.DialContext( ctx, network, endpoint ) } }
 	
 	dnsCtx, cancel := context.WithTimeout( ctx, time.Second * 5 )
+	defer cancel()
 	addrs, err := resolver.LookupIPAddr( dnsCtx, name )
-	cancel()
-	if err != nil { log.Println( "Name: [ERR]", name, "lookup failed:", err ); return }
+	if err != nil { return }
 	for _, addr := range addrs { if addr.IP == nil { continue }; ips = append( ips, addr.IP ) }
+	
+	if d.routeOps != nil { err = d.routeOps.ThrowRouteDel( "Resolve " + endpoint, &net.IPNet{ IP: ip, Mask: mask } ) }							// Remove the throw route when required
+	log.Println( "DNS1:", endpoint, "resolved", name, "to", ips )
 	return
 }

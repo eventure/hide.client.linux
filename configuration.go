@@ -91,7 +91,7 @@ func NewConfiguration() *Configuration {										// Defaults
 				Filename: "resolvers.txt",
 			},
 			Plain: &plain.Config{
-				Servers: []string{ "209.250.251.37:53", "217.182.206.81:53" },
+				Servers: []string{},
 			},
 		},
 		Control: &control.Config{
